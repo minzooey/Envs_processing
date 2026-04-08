@@ -1,0 +1,83 @@
+# 수괴 혼합비 계산¶
+
+# : 기원이 되는 수괴의 특성값(수온, 염분)을 사용하여 해당 해수의 혼합비를 계산하여 저장
+# 근원수형(end-member water type)은 양자강 저염수, 황해저층냉수, 쿠로시오 표층수, 쿠로시오 중층수로, 각 수괴의 수온과 염분 대표값을 사용
+# Yoo et al. 2023, Miller 1950, Pang and Hyun 1998에서 사용한 내분점 구하는 공식을 활용하여 계산함.
+
+import os
+
+# 작업 디렉토리 변경
+INPUT_DIR = f"/path/of/ctd profile/directory"
+os.chdir(INPUT_DIR)
+
+# 필요한 패키지 불러오기
+import os
+import numpy as np
+import pandas as pd
+from solve_ratio1 import solve_ratio1
+from solve_ratio2 import solve_ratio2
+
+# End-member 정의 (염분, 수온)
+A = np.array([28.0, 30.0])
+B = np.array([32.4, 6.0])
+C = np.array([34.85, 15.3])
+D = np.array([33.8, 30.0])
+
+# 입력 자료 불러오기
+input_name = "ctd_profile_merged.xlsx"   # 정점별 CTD 프로파일을 각 시트로 하여 하나의 엑셀파일로 합쳐둔 파일 
+input_path = os.path.join(INPUT_DIR, input_name)
+ts = pd.ExcelFile(input_path)
+
+sheet_names = ts.sheet_names
+
+print(sheet_names)   # 정점명 및 개수 확인
+
+# 입력자료를 사용하여 4 수괴의 혼합비 계산
+results = []
+
+# Iterate through each sheet
+for sheet in sheet_names:
+    df = ts.parse(sheet)
+    df.columns = [c.lower().strip() for c in df.columns]
+
+    if {'salinity', 'temperature'}.issubset(df.columns):
+        for _, row in df.iterrows():
+            S, T = row['salinity'], row['temperature']
+            if pd.notnull(S) and pd.notnull(T):
+                P = np.array([S, T])
+
+                # 단계 1: m, n 계산 (AB vs DC)
+                m, n = solve_ratio1(P, A, B, C, D)
+
+                # 단계 2: k, l 계산 (AD vs BC)
+                k, l = solve_ratio2(P, A, B, C, D)
+
+                # 혼합비 계산 (공식 적용)
+                fA = l * n
+                fB = l * m
+                fC = k * m
+                fD = k * n
+
+                results.append({
+                    "Station": sheet,
+                    "Depth": row.get('pressure', np.nan),
+                    "Temp": T,
+                    "Sal": S,
+                    "fA": fA,
+                    "fB": fB,
+                    "fC": fC,
+                    "fD": fD
+                })
+
+# 데이터프레임으로 변환
+result_df = pd.DataFrame(results)
+
+# 결과 미리보기 출력
+print(result_df.head())
+
+# 결과 저장
+prefix = os.path.basename(wd)[:4]
+output_name = f"{prefix}_mixing_ratio.xlsx"
+output_path = os.path.join(wd, output_name)
+result_df.to_excel(output_path, index=False)
+
